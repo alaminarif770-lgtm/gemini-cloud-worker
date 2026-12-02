@@ -125,7 +125,7 @@ def restore_profile_from_r2():
     try:
         s3.download_file(bucket, R2_PROFILE_KEY, ENC_PATH)
     except Exception as e:
-        raise RuntimeError(f"R2-তে এখনো প্রোফাইল সেভ করা হয়নি! আগে Codespaces দিয়ে ১ বার সেভ করুন। ({e})")
+        raise RuntimeError(f"R2-তে এখনো প্রোফাইল সেভ করা হয়নি! ({e})")
 
     env = os.environ.copy()
     env["PROFILE_PASS"] = profile_pass
@@ -251,9 +251,12 @@ def run_worker_mode():
 
     env = os.environ.copy()
     env["DISPLAY"] = ":99"
+    chrome_bin = os.environ.get("CHROME_BIN", "").strip() or "google-chrome"
+    chrome_log = open("/tmp/chrome_err.log", "wb")
     chrome = subprocess.Popen(
         [
-            "google-chrome",
+            chrome_bin,
+            "--no-sandbox",
             f"--user-data-dir={PROFILE_DIR}",
             f"--load-extension={EXT_DIR}",
             "--no-first-run",
@@ -265,11 +268,11 @@ def run_worker_mode():
         ],
         env=env,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stderr=chrome_log,
     )
 
     start_time = time.time()
-    max_runtime = 20700  # 5 ঘণ্টা 45 মিনিট (GitHub 6h সীমার আগে নিরাপদে সেভ)
+    max_runtime = 20700  # 5 ঘণ্টা 45 মিনিট
     should_save = False
     last_log = 0.0
 
@@ -339,6 +342,18 @@ def run_worker_mode():
                     proc.kill()
                 except Exception:
                     pass
+        try:
+            chrome_log.close()
+        except Exception:
+            pass
+        if not worker_status["had_work"] and worker_status["state"] == "starting":
+            try:
+                with open("/tmp/chrome_err.log", "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.read().splitlines()[-20:]
+                if lines:
+                    print("--- Chrome Log ---\n" + "\n".join(lines), flush=True)
+            except Exception:
+                pass
         server.shutdown()
 
     if should_save:
