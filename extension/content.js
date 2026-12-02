@@ -4,6 +4,10 @@
     const pageWin = window;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const cfg = (typeof window !== "undefined" && window.RW_CONFIG) ? window.RW_CONFIG : {};
+    const slotNum = Number(cfg.slotNum || 0);
+    const slotName = String(cfg.slotName || "");
+    const hasOtherSlots = Boolean(cfg.hasOtherSlots);
+    const isTestMode = Boolean(cfg.testMode);
 
     function GM_getValue(k, def) {
         try {
@@ -25,23 +29,23 @@
         try {
             chrome.runtime.sendMessage({
                 type: "WORKER_STATUS",
-                payload: { state: st, msg: String(msg || ""), done: doneCount, ts: Date.now() }
+                payload: { state: st, msg: String(msg || ""), done: doneCount, slot: slotNum, ts: Date.now() }
             }, () => { void chrome.runtime.lastError; });
         } catch (_) {}
     }
 
+    let doneCount = Number(GM_getValue("rw_done_count", 0) || 0);
+
     if (location.hostname.includes("accounts.google.com")) {
-        let doneCount = 0;
-        reportWorkerStatus("logged_out", "Google login page opened");
-        setInterval(() => reportWorkerStatus("logged_out", "Google login required"), 5000);
+        reportWorkerStatus("logged_out", "Google login page detected");
+        setInterval(() => reportWorkerStatus("logged_out", "Google login required"), 4000);
         return;
     }
 
     let renderUrl = String(cfg.renderUrl || GM_getValue("rw_render_url", "") || "").replace(/\/+$/, "");
     let extToken = String(cfg.extToken || GM_getValue("rw_ext_token", "1573") || "");
     let imgTimeoutSec = Math.max(15, Math.min(120, Number(cfg.imgTimeoutSec || GM_getValue("rw_img_timeout_sec", 25) || 25)));
-    let isListening = cfg.autoStart ? true : Boolean(GM_getValue("rw_listening", false));
-    let doneCount = Number(GM_getValue("rw_done_count", 0) || 0);
+    let isListening = isTestMode ? false : (cfg.autoStart ? true : Boolean(GM_getValue("rw_listening", false)));
     let busy = false;
     let isWorkingTask = false;
     let turnsInChat = 0;
@@ -90,9 +94,7 @@
         try {
             wakeLockSentinel = await navigator.wakeLock.request("screen");
             wakeIdleLogged = false;
-            wakeLockSentinel.addEventListener("release", () => {
-                wakeLockSentinel = null;
-            });
+            wakeLockSentinel.addEventListener("release", () => { wakeLockSentinel = null; });
         } catch (_) {
         } finally {
             wakeLockPending = false;
@@ -107,9 +109,7 @@
     }
 
     document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible" && shouldKeepScreenAwake()) {
-            ensureWakeLock();
-        }
+        if (document.visibilityState === "visible" && shouldKeepScreenAwake()) ensureWakeLock();
     });
     document.addEventListener("pointerdown", () => {
         if (shouldKeepScreenAwake()) ensureWakeLock();
@@ -130,21 +130,12 @@
                     meta.content = desired;
                 }
             }
-
             if (!document.getElementById("rw-anti-zoom-style")) {
                 const st = document.createElement("style");
                 st.id = "rw-anti-zoom-style";
                 st.textContent = `
-                    html, body {
-                        touch-action: manipulation !important;
-                        -webkit-text-size-adjust: 100% !important;
-                        text-size-adjust: 100% !important;
-                        overscroll-behavior: contain !important;
-                    }
-                    #rw-box input {
-                        font-size: 16px !important;
-                        touch-action: manipulation !important;
-                    }
+                    html, body { touch-action: manipulation !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; overscroll-behavior: contain !important; }
+                    #rw-box input { font-size: 16px !important; touch-action: manipulation !important; }
                 `;
                 (document.head || document.documentElement).appendChild(st);
             }
@@ -154,26 +145,18 @@
     function safeFocusNoZoom(elNode) {
         if (!elNode) return;
         try { elNode.setAttribute("inputmode", "none"); } catch (_) {}
-        try { elNode.focus({ preventScroll: true }); } catch (_) {
-            try { elNode.focus(); } catch (__) {}
-        }
+        try { elNode.focus({ preventScroll: true }); } catch (_) { try { elNode.focus(); } catch (__) {} }
     }
 
     function safeBlur(elNode) {
         try {
-            if (document.activeElement && typeof document.activeElement.blur === "function") {
-                document.activeElement.blur();
-            }
-            if (elNode && typeof elNode.blur === "function") {
-                elNode.blur();
-            }
+            if (document.activeElement && typeof document.activeElement.blur === "function") document.activeElement.blur();
+            if (elNode && typeof elNode.blur === "function") elNode.blur();
         } catch (_) {}
     }
 
     async function dismissAnyOverlay() {
-        const hasOverlay = document.querySelector(
-            '.cdk-overlay-backdrop, .mat-mdc-menu-panel, [role="menu"], .sidenav-backdrop'
-        );
+        const hasOverlay = document.querySelector('.cdk-overlay-backdrop, .mat-mdc-menu-panel, [role="menu"], .sidenav-backdrop');
         if (!hasOverlay) return;
         try {
             const escEv = new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true });
@@ -181,9 +164,7 @@
             document.body.dispatchEvent(escEv);
         } catch (_) {}
         const bd = document.querySelector(".cdk-overlay-backdrop, .sidenav-backdrop");
-        if (bd) {
-            try { bd.click(); } catch (_) {}
-        }
+        if (bd) { try { bd.click(); } catch (_) {} }
         await sleep(350);
     }
 
@@ -194,8 +175,7 @@
             reader.onloadend = () => {
                 const dataUrl = String(reader.result || "");
                 const idx = dataUrl.indexOf(",");
-                const base64 = idx >= 0 ? dataUrl.slice(idx + 1) : "";
-                resolve({ base64, type: blob.type || "image/jpeg" });
+                resolve({ base64: idx >= 0 ? dataUrl.slice(idx + 1) : "", type: blob.type || "image/jpeg" });
             };
             reader.onerror = () => reject(new Error("Blob encode failed"));
             reader.readAsDataURL(blob);
@@ -237,17 +217,10 @@
             chrome.runtime.sendMessage(
                 { type: "GM_FETCH", method, url, headers: finalHeaders, bodyKind, bodyData, responseType, timeout },
                 (res) => {
-                    if (chrome.runtime.lastError) {
-                        return reject(new Error(chrome.runtime.lastError.message || "Extension error"));
-                    }
-                    if (!res || !res.ok) {
-                        return reject(new Error((res && res.error) || "Network error"));
-                    }
-                    if (res.isBlob) {
-                        resolve({ status: res.status, response: base64ToBlobLocal(res.base64, res.mime || "image/jpeg") });
-                    } else {
-                        resolve({ status: res.status, responseText: res.responseText || "" });
-                    }
+                    if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message || "Extension error"));
+                    if (!res || !res.ok) return reject(new Error((res && res.error) || "Network error"));
+                    if (res.isBlob) resolve({ status: res.status, response: base64ToBlobLocal(res.base64, res.mime || "image/jpeg") });
+                    else resolve({ status: res.status, responseText: res.responseText || "" });
                 }
             );
         });
@@ -321,13 +294,8 @@
         const sRatio = sWidth / sHeight;
         const dRatio = dWidth / dHeight;
         let sx = 0, sy = 0, sw = sWidth, sh = sHeight;
-        if (sRatio > dRatio) {
-            sw = sHeight * dRatio;
-            sx = (sWidth - sw) / 2;
-        } else {
-            sh = sWidth / dRatio;
-            sy = (sHeight - sh) / 2;
-        }
+        if (sRatio > dRatio) { sw = sHeight * dRatio; sx = (sWidth - sw) / 2; }
+        else { sh = sWidth / dRatio; sy = (sHeight - sh) / 2; }
         ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dWidth, dHeight);
     }
 
@@ -346,12 +314,10 @@
         const count = refItems.length;
         const totalW = margin * 2 + count * tileW + (count - 1) * gap;
         const totalH = margin * 2 + tileH + labelH;
-
         const canvas = document.createElement("canvas");
         canvas.width = totalW;
         canvas.height = totalH;
         const ctx = canvas.getContext("2d");
-
         ctx.fillStyle = "#f5f7fa";
         ctx.fillRect(0, 0, totalW, totalH);
 
@@ -368,7 +334,6 @@
             }
             ctx.fillStyle = "#0f172a";
             ctx.fillRect(x, y + tileH, tileW, labelH);
-
             const labelTxt = String(refItems[i].label || "CHAR").toUpperCase().slice(0, 24);
             ctx.fillStyle = "#ffffff";
             ctx.font = "700 22px system-ui, -apple-system, sans-serif";
@@ -448,12 +413,7 @@
     function findEnabledSendBtn(inputEl = null) {
         const box = getInputBoxContainer(inputEl || findInputBox());
         if (!box) return null;
-
-        const isSafeSendNode = (n) => {
-            if (!isVisibleEl(n)) return false;
-            if (n.closest("conversations-list, .conversations-container, .conversation-items-container, mat-sidenav, side-nav, #rw-pill, #rw-box")) return false;
-            return true;
-        };
+        const isSafeSendNode = (n) => isVisibleEl(n) && !n.closest("conversations-list, .conversations-container, .conversation-items-container, mat-sidenav, side-nav, #rw-pill, #rw-box");
 
         const selectors = [
             'button.send-button:not(.stop)',
@@ -462,14 +422,11 @@
             'button[aria-label*="Submit" i]:not(.stop)',
         ];
         for (const sel of selectors) {
-            const nodes = box.querySelectorAll(sel);
-            for (const n of nodes) {
+            for (const n of box.querySelectorAll(sel)) {
                 if (isSafeSendNode(n)) return n;
             }
         }
-
-        const btns = box.querySelectorAll("button");
-        for (const b of btns) {
+        for (const b of box.querySelectorAll("button")) {
             if (!isSafeSendNode(b)) continue;
             const ic = b.querySelector("mat-icon");
             if (!ic) continue;
@@ -552,25 +509,18 @@
         let found = candidates.find((n) => isVisibleEl(n) && !n.closest("#rw-pill, #rw-box"));
         if (found) return found;
 
-        const btns = Array.from(document.querySelectorAll('button, a, [role="button"]'));
-        return btns.find((b) => {
+        return Array.from(document.querySelectorAll('button, a, [role="button"]')).find((b) => {
             if (!isVisibleEl(b) || b.closest("#rw-pill, #rw-box")) return false;
             const txt = (b.innerText || "").trim().toLowerCase();
             if (txt === "new chat" || txt.startsWith("new chat") || txt.includes("edit_square")) return true;
-            if (b.querySelector('mat-icon[fonticon="edit_square"], mat-icon[data-mat-icon-name="edit_square"]')) return true;
-            return false;
+            return Boolean(b.querySelector('mat-icon[fonticon="edit_square"], mat-icon[data-mat-icon-name="edit_square"]'));
         }) || null;
     }
 
     function findSafeMainMenuBtn() {
-        const candidates = Array.from(document.querySelectorAll(
+        return Array.from(document.querySelectorAll(
             'button[aria-label="Main menu"], button[data-test-id="side-nav-menu-button"], button[aria-label*="main menu" i], button[aria-label*="navigation" i]'
-        ));
-        return candidates.find((n) => {
-            if (!isVisibleEl(n) || n.closest("#rw-pill, #rw-box")) return false;
-            if (n.closest("conversations-list, .conversations-container, .conversation-items-container, [data-test-id*='conversation'], .conversation")) return false;
-            return true;
-        }) || null;
+        )).find((n) => isVisibleEl(n) && !n.closest("#rw-pill, #rw-box") && !n.closest("conversations-list, .conversations-container, .conversation-items-container, [data-test-id*='conversation'], .conversation")) || null;
     }
 
     function countInputAttachments(container) {
@@ -600,8 +550,9 @@
 
     async function removeAttachmentsInComposer(container) {
         if (!container) return;
-        const btns = container.querySelectorAll('uploader-file-preview button, .file-preview-container button, [data-test-id*="file-preview"] button, button[aria-label*="Remove" i], button[aria-label*="Delete" i], button[aria-label*="Cancel" i]');
-        for (const b of btns) { try { b.click(); } catch (_) {} }
+        for (const b of container.querySelectorAll('uploader-file-preview button, .file-preview-container button, [data-test-id*="file-preview"] button, button[aria-label*="Remove" i], button[aria-label*="Delete" i], button[aria-label*="Cancel" i]')) {
+            try { b.click(); } catch (_) {}
+        }
         await sleep(550);
     }
 
@@ -631,10 +582,7 @@
         await clickStopIfGenerating();
         await clearComposerIfDirty();
 
-        if (isChatCleanNow()) {
-            turnsInChat = 0;
-            return true;
-        }
+        if (isChatCleanNow()) { turnsInChat = 0; return true; }
 
         setStatus("New Chat (Clean)...");
         await sleep(300);
@@ -661,7 +609,7 @@
                         if (bd) bd.click();
                     }
                     turnsInChat = 0;
-                    addLog("🆕 নতুন চ্যাট খোলা হয়েছে (রিফ্রেশ ছাড়াই)");
+                    addLog("🆕 নতুন চ্যাট খোলা হয়েছে");
                     await sleep(350);
                     return true;
                 }
@@ -720,12 +668,7 @@
                 }
                 const st = await waitAttachmentReady(container, beforeCount, 15000);
                 if (st === "ok") { addLog("📎 Ref অ্যাটাচ (Zero-Zoom Drop)"); return; }
-                if (st === "upload_error") {
-                    addLog(`⚠️ Ref আপলোড এরর (!), আবার চেষ্টা (${retry}/2)...`);
-                    await removeAttachmentsInComposer(container);
-                    await sleep(800);
-                    continue;
-                }
+                if (st === "upload_error") { await removeAttachmentsInComposer(container); await sleep(800); continue; }
             } catch (_) {}
 
             try {
@@ -741,12 +684,7 @@
                     fileInp.dispatchEvent(new pageWin.Event("input", { bubbles: true }));
                     const st = await waitAttachmentReady(container, beforeCount, 15000);
                     if (st === "ok") { addLog("📎 Ref অ্যাটাচ (File Input)"); return; }
-                    if (st === "upload_error") {
-                        addLog(`⚠️ Ref আপলোড এরর (!), আবার চেষ্টা (${retry}/2)...`);
-                        await removeAttachmentsInComposer(container);
-                        await sleep(800);
-                        continue;
-                    }
+                    if (st === "upload_error") { await removeAttachmentsInComposer(container); await sleep(800); continue; }
                 }
             } catch (_) {}
 
@@ -757,17 +695,12 @@
                 const st = await waitAttachmentReady(container, beforeCount, 15000);
                 safeBlur(inputEl);
                 if (st === "ok") { addLog("📎 Ref অ্যাটাচ (Paste)"); return; }
-                if (st === "upload_error") {
-                    addLog(`⚠️ Ref আপলোড এরর (!), আবার চেষ্টা (${retry}/2)...`);
-                    await removeAttachmentsInComposer(container);
-                    await sleep(800);
-                    continue;
-                }
+                if (st === "upload_error") { await removeAttachmentsInComposer(container); await sleep(800); continue; }
             } catch (_) {
                 safeBlur(inputEl);
             }
         }
-        throw new Error("রেফারেন্স ছবি ইনপুটে আপলোড হয়নি (নেটওয়ার্ক এরর)");
+        throw new Error("রেফারেন্স ছবি ইনপুটে আপলোড হয়নি");
     }
 
     async function insertPromptText(inputEl, text) {
@@ -828,7 +761,7 @@
 
         await clearComposerIfDirty();
         setStatus(`শুরু: ${task.label}`);
-        addLog(`▶ কাজ শুরু (Fresh Chat): ${task.label}`);
+        addLog(`▶ কাজ শুরু (Slot #${slotNum || '-'}): ${task.label}`);
 
         const inputEl = findInputBox() || await waitForEl(INPUT_SELECTORS, 10000);
         if (!inputEl) throw new Error("Gemini input box not found");
@@ -838,12 +771,10 @@
                 setStatus(`R2 Ref ডাউনলোড...`);
                 const refBlob = await fetchRefBlobCached(task.refs[0]);
                 await attachImageToGemini(inputEl, refBlob, "reference.jpg");
-                addLog("☁️ Ref সরাসরি R2 থেকে নেওয়া হয়েছে");
             } else if (Array.isArray(task.refs) && task.refs.length >= 2) {
                 setStatus(`R2 Collage তৈরি...`);
                 const collageBlob = await buildLabeledCollageBlob(task.refs);
                 await attachImageToGemini(inputEl, collageBlob, "reference_collage.jpg");
-                addLog(`☁️ ${task.refs.length} Ref দিয়ে Canvas Collage তৈরি`);
             } else if (task.ref_path) {
                 setStatus(`Ref ডাউনলোড...`);
                 const refRes = await gmRequest({
@@ -874,7 +805,7 @@
         const sendBtn = findEnabledSendBtn(inputEl) || await waitForSendBtn(inputEl, 6000);
         if (!sendBtn) {
             turnsInChat = 99;
-            throw new Error("Send বাটন চালু হয়নি — নতুন চ্যাটে রিট্রাই");
+            throw new Error("Send বাটন চালু হয়নি — রিট্রাই");
         }
 
         const promptLenBefore = (inputEl.innerText || "").trim().length;
@@ -898,9 +829,7 @@
         }
         if (!sentOk) {
             turnsInChat = 99;
-            if (hasAttachmentUploadError(getInputBoxContainer(inputEl))) {
-                throw new Error("Ref আপলোডে এরর (!) আসায় সেন্ড হয়নি — রিট্রাই");
-            }
+            if (hasAttachmentUploadError(getInputBoxContainer(inputEl))) throw new Error("Ref আপলোড এরর — রিট্রাই");
             throw new Error("প্রম্পট সেন্ড হয়নি — রিট্রাই");
         }
 
@@ -938,12 +867,12 @@
                 consecutiveSoftErrs++;
                 turnsInChat = 99;
                 if (consecutiveSoftErrs >= 5) {
-                    const err = new Error(`Gemini একটানা ${consecutiveSoftErrs} বার এরর দিয়েছে — Pause`);
+                    const err = new Error(`Gemini একটানা ${consecutiveSoftErrs} বার এরর দিয়েছে`);
                     err.isLimit = true;
                     throw err;
                 }
                 await sleep(3000);
-                throw new Error(`Gemini সাময়িক এরর (${consecutiveSoftErrs}/5) — নতুন চ্যাটে রিট্রাই`);
+                throw new Error(`Gemini সাময়িক এরর (${consecutiveSoftErrs}/5) — রিট্রাই`);
             }
 
             if (task.expect_image) {
@@ -952,7 +881,7 @@
                 if (vidAdded || vidText) {
                     await clickStopIfGenerating();
                     turnsInChat = 99;
-                    throw new Error("Gemini ভুল করে ভিডিও শুরু করেছিল — নতুন চ্যাটে রিট্রাই");
+                    throw new Error("Gemini ভুল করে ভিডিও শুরু করেছিল — রিট্রাই");
                 }
             }
 
@@ -964,14 +893,14 @@
                 if (!targetImg && !imageArriving && !generating && elapsed >= 3) {
                     if (/cannot (create|generate|make|fulfill)|can't (create|generate|make|help)|unable to (create|generate)|don't have the ability|against.*(policy|guidelines)|violate|not able to generate|language model|continue in the gemini app|get the gemini app|open in the gemini app/i.test(lastTxt)) {
                         turnsInChat = 99;
-                        throw new Error("Gemini ছবি বানাতে অস্বীকৃতি জানিয়েছে — নতুন চ্যাটে রিট্রাই");
+                        throw new Error("Gemini ছবি বানাতে অস্বীকৃতি জানিয়েছে — রিট্রাই");
                     }
 
                     if (lastTxt.length >= 20) {
                         if (!textOnlySince) textOnlySince = Date.now();
                         if (Date.now() - textOnlySince >= 4000) {
                             turnsInChat = 99;
-                            throw new Error("Gemini ছবির বদলে শুধু টেক্সট দিয়েছে — নতুন চ্যাটে রিট্রাই");
+                            throw new Error("Gemini ছবির বদলে শুধু টেক্সট দিয়েছে — রিট্রাই");
                         }
                     } else {
                         textOnlySince = null;
@@ -1005,7 +934,7 @@
                             await uploadBlobDirectToR2(task.upload_url, finalBlob);
                             uploadedDirect = true;
                         } catch (r2Err) {
-                            addLog(`⚠️ Direct R2 ব্যর্থ (${r2Err.message}), Render ফলব্যাক চলছে...`);
+                            addLog(`⚠️ Direct R2 ব্যর্থ (${r2Err.message}), ফলব্যাক চলছে...`);
                         }
                     }
 
@@ -1023,6 +952,7 @@
                                         task_id: task.task_id,
                                         r2_uploaded: true,
                                         style_anchor_uploaded: styleAnchorUploaded,
+                                        slot: slotNum,
                                     }),
                                     timeout: 30000,
                                 });
@@ -1046,7 +976,8 @@
                     pausedByLimitMsg = "";
                     doneCount++;
                     GM_setValue("rw_done_count", doneCount);
-                    addLog(`✅ সম্পন্ন${uploadedDirect ? " (Direct R2)" : ""}: ${task.label} (মোট: ${doneCount})`);
+                    addLog(`✅ সম্পন্ন${uploadedDirect ? " (Direct R2)" : ""}: ${task.label}`);
+                    reportWorkerStatus("task_done", task.label);
                     return;
                 }
             } else {
@@ -1059,11 +990,12 @@
                             method: "POST",
                             url: `${renderUrl}/api/ext/submit`,
                             headers: { "Content-Type": "application/json" },
-                            data: JSON.stringify({ task_id: task.task_id, text: txt }),
+                            data: JSON.stringify({ task_id: task.task_id, text: txt, slot: slotNum }),
                         });
                         consecutiveSoftErrs = 0;
                         pausedByLimitMsg = "";
                         addLog(`✅ টেক্সট পাঠানো হয়েছে: ${task.label}`);
+                        reportWorkerStatus("task_done", task.label);
                         return;
                     }
                 }
@@ -1073,7 +1005,7 @@
 
         await clickStopIfGenerating();
         turnsInChat = 99;
-        throw new Error(`Gemini timeout (${imgTimeoutSec}s) — নতুন চ্যাটে রিট্রাই`);
+        throw new Error(`Gemini timeout (${imgTimeoutSec}s) — রিট্রাই`);
     }
 
     // ================= লাইভ স্ট্যাটাস প্যানেল =================
@@ -1089,7 +1021,11 @@
     function setStatus(txt) {
         if (statusNode) statusNode.textContent = txt;
         if (pillEl) {
-            if (!isListening) {
+            if (isTestMode) {
+                pillEl.textContent = `🧪 ${txt.slice(0, 24)}`;
+                pillEl.style.borderColor = "#38bdf8";
+                pillEl.style.color = "#38bdf8";
+            } else if (!isListening) {
                 pillEl.textContent = "🔴 Worker OFF";
                 pillEl.style.borderColor = "#ef4444";
                 pillEl.style.color = "#f87171";
@@ -1125,8 +1061,9 @@
         boxEl = el("div", "display:none;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2147483647;width:min(92vw,420px);max-height:85vh;overflow-y:auto;background:#0f172a;color:#e2e8f0;border:2px solid #38bdf8;border-radius:16px;padding:18px;font-family:system-ui,sans-serif;box-shadow:0 20px 50px rgba(0,0,0,.85);box-sizing:border-box;");
         boxEl.id = "rw-box";
 
+        const slotTag = slotNum > 0 ? `Slot #${slotNum} ${slotName}` : "Cloud Ext";
         const hdr = el("div", "display:flex;align-items:center;margin-bottom:12px;");
-        hdr.appendChild(el("b", "color:#38bdf8;font-size:15px;", "Remote Worker v2.17 (Cloud Ext)"));
+        hdr.appendChild(el("b", "color:#38bdf8;font-size:15px;", `Remote Worker v2.18 (${slotTag})`));
         const closeBtn = el("button", "margin-left:auto;background:#1e293b;color:#cbd5e1;border:1px solid #475569;border-radius:8px;padding:6px 14px;cursor:pointer;font-weight:700;font-size:13px;", "Close —");
         hdr.appendChild(closeBtn);
 
@@ -1143,7 +1080,7 @@
         tokInp.value = extToken;
 
         boxEl.appendChild(tokInp);
-        boxEl.appendChild(el("div", "font-size:12px;color:#94a3b8;margin-bottom:4px;", "Max Wait Per Image (Seconds, Default 25s):"));
+        boxEl.appendChild(el("div", "font-size:12px;color:#94a3b8;margin-bottom:4px;", "Max Wait Per Image (Seconds):"));
         const toInp = el("input", "width:100%;padding:10px;margin-bottom:12px;background:#1e293b;color:#fff;border:1px solid #475569;border-radius:8px;font-size:16px;box-sizing:border-box;");
         toInp.type = "number";
         toInp.min = "15";
@@ -1157,7 +1094,7 @@
         function refreshToggle() {
             toggleBtn.textContent = isListening ? "⏸ Stop Listening" : "▶ Save & Start Listening";
             toggleBtn.style.background = isListening ? "#ef4444" : "#22c55e";
-            setStatus(isListening ? `Listening (Done: ${doneCount})` : "Stopped");
+            setStatus(isTestMode ? "Testing..." : (isListening ? `Listening (Done: ${doneCount})` : "Stopped"));
         }
 
         pillEl.onclick = () => { pillEl.style.display = "none"; boxEl.style.display = "block"; ensureWakeLock(); };
@@ -1197,7 +1134,26 @@
         refreshToggle();
     }
 
+    async function pollTestMode() {
+        if (!isTestMode) return;
+        const signInNode = document.querySelector('a[href*="accounts.google.com/ServiceLogin"], a[href*="ServiceLogin"], button[data-action="sign in"]');
+        if (findInputBox() && !signInNode) {
+            await sleep(800);
+            if (findInputBox()) {
+                setStatus("Test OK!");
+                reportWorkerStatus("test_ok", "Gemini input ready");
+            }
+            return;
+        }
+        if (!noInputSince) noInputSince = Date.now();
+        if (signInNode && Date.now() - noInputSince > 8000) {
+            setStatus("Logged Out!");
+            reportWorkerStatus("logged_out", "Gemini sign-in required");
+        }
+    }
+
     async function pollOnce() {
+        if (isTestMode) { await pollTestMode(); return; }
         if (!isListening || busy || !renderUrl) return;
         await ensureWakeLock();
         busy = true;
@@ -1232,6 +1188,7 @@
                         addLog(`❌ ${taskErr.message}`);
                         setStatus(`Err: ${taskErr.message}`);
 
+                        const doSwitch = Boolean(taskErr.isLimit && hasOtherSlots);
                         if (taskErr.isLimit) {
                             pausedByLimitMsg = taskErr.message;
                             clearWakeGrace();
@@ -1252,7 +1209,8 @@
                                 data: JSON.stringify({
                                     task_id: data.task.task_id,
                                     error: taskErr.message,
-                                    pause_job: Boolean(taskErr.isLimit),
+                                    pause_job: Boolean(taskErr.isLimit && !doSwitch),
+                                    switch_retry: doSwitch,
                                 }),
                             });
                         } catch (_) {}
@@ -1296,8 +1254,8 @@
     }
 
     applyAntiZoomLock();
-    setInterval(pollOnce, 2500);
-    setTimeout(pollOnce, 2000);
+    setInterval(pollOnce, isTestMode ? 1500 : 2500);
+    setTimeout(pollOnce, 1500);
     setInterval(mountWorkerUI, 1500);
     mountWorkerUI();
 })();
