@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Story Engine Remote Worker",
+  "version": "2.17",
+  "description": "Auto-run Gemini image worker bridge for Story Engine Pro",
+  "permissions": ["storage"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://gemini.google.com/*",
+        "https://accounts.google.com/*"
+      ],
+      "js": ["config.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
