@@ -1,0 +1,43 @@
+name: Story Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      idle_seconds:
+        description: "কাজ না থাকলে কত সেকেন্ড পর ঘুমাবে"
+        required: false
+        default: "75"
+
+concurrency:
+  group: story-worker-single
+  cancel-in-progress: false
+
+jobs:
+  run-worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb openssl python3-boto3
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            curl -sSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y /tmp/chrome.deb
+            rm -f /tmp/chrome.deb
+          fi
+
+      - name: Run Cloud Browser Worker
+        env:
+          RENDER_URL: ${{ secrets.RENDER_URL }}
+          EXT_TOKEN: ${{ secrets.EXT_TOKEN }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PROFILE_PASS: ${{ secrets.PROFILE_PASS }}
+          IDLE_EXIT_SECONDS: ${{ github.event.inputs.idle_seconds || '75' }}
+        run: python3 worker.py
