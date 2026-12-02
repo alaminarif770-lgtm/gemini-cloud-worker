@@ -3,6 +3,18 @@ name: Story Worker
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "work | test | login"
+        required: false
+        default: "work"
+      slot:
+        description: "Gmail Slot (1-5)"
+        required: false
+        default: "1"
+      vnc_pin:
+        description: "Live Screen VNC PIN"
+        required: false
+        default: "157300"
       idle_seconds:
         description: "কাজ না থাকলে কত সেকেন্ড পর ঘুমাবে"
         required: false
@@ -29,9 +41,20 @@ jobs:
           chmod +x /tmp/cft/chrome-linux64/chrome
           rm -f /tmp/cft.zip
 
+      - name: Install Live Screen tools (Login Mode Only)
+        if: ${{ github.event.inputs.mode == 'login' }}
+        run: |
+          sudo apt-get install -y fluxbox x11vnc novnc websockify
+          sudo curl -sSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared
+          sudo chmod +x /usr/local/bin/cloudflared
+
       - name: Run Cloud Browser Worker
         env:
           CHROME_BIN: /tmp/cft/chrome-linux64/chrome
+          WORKER_MODE: ${{ github.event.inputs.mode || 'work' }}
+          LOGIN_SLOT: ${{ github.event.inputs.slot || '1' }}
+          VNC_PIN: ${{ github.event.inputs.vnc_pin || '157300' }}
+          IDLE_EXIT_SECONDS: ${{ github.event.inputs.idle_seconds || '75' }}
           RENDER_URL: ${{ secrets.RENDER_URL }}
           EXT_TOKEN: ${{ secrets.EXT_TOKEN }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
@@ -39,5 +62,4 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           PROFILE_PASS: ${{ secrets.PROFILE_PASS }}
-          IDLE_EXIT_SECONDS: ${{ github.event.inputs.idle_seconds || '75' }}
         run: python3 worker.py
